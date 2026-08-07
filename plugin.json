@@ -1,7 +1,7 @@
 {
   "plugin.id": "session-switch",
   "plugin.name": "Session Switch",
-  "plugin.version": "0.1.0",
+  "plugin.version": "0.1.1",
   "plugin.min-api-version": "1.1.0",
   "plugin.link": "https://github.com/josefalanga/ogpui-chimera-steam-switch",
   "plugin.source": "https://github.com/josefalanga/ogpui-chimera-steam-switch",
