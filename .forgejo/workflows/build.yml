@@ -51,7 +51,7 @@ jobs:
           RELEASE_ID=$(python3 -c "import json; print(json.load(open('/tmp/release.json'))['id'])")
 
           # Upload assets
-          for FILE in dist/session-switch.zip dist/session-switch.zip.sha256.txt; do
+          for FILE in dist/chimera-steam-switch.zip dist/chimera-steam-switch.zip.sha256.txt; do
             NAME=$(basename "$FILE")
             curl -sf -X POST \
               "${API}/releases/${RELEASE_ID}/assets?name=${NAME}" \

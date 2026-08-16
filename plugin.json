@@ -1,18 +1,17 @@
 {
-  "plugin.id": "session-switch",
-  "plugin.name": "Session Switch",
-  "plugin.version": "0.1.2",
+  "plugin.id": "chimera-steam-switch",
+  "plugin.name": "Chimera Steam Switch",
+  "plugin.version": "0.1.3",
   "plugin.min-api-version": "1.1.0",
   "plugin.link": "https://github.com/josefalanga/ogpui-chimera-steam-switch",
   "plugin.source": "https://github.com/josefalanga/ogpui-chimera-steam-switch",
-  "plugin.summary": "Adds a 'Switch to Steam' button to the power menu",
-  "plugin.description": "Lets OpenGamepadUI return to Steam game mode on ChimeraOS and SteamOS by adding a 'Switch to Steam' button to the power menu, in addition to the built-in 'Switch to Desktop' button.",
+  "plugin.summary": "Switch back to Steam on ChimeraOS",
+  "plugin.description": "Adds a 'Switch to Steam' button to the power menu on ChimeraOS, letting OpenGamepadUI return to Steam game mode. ChimeraOS-exclusive.",
   "store.tags": [
-    "session-switch",
+    "chimera-steam-switch",
     "utility",
     "system",
-    "chimeraos",
-    "steamos"
+    "chimeraos"
   ],
   "store.images": [
     "https://raw.githubusercontent.com/josefalanga/ogpui-chimera-steam-switch/trunk/docs/icon.png"
