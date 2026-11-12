@@ -1,128 +1,88 @@
 extends Plugin
 
-## Adds a "Switch to Steam" button to the power menu on ChimeraOS and SteamOS.
+## Adds a "Switch to Steam" button to the power menu on ChimeraOS.
 ##
-## OpenGamepadUI's built-in ChimeraOS platform support adds a "Switch to
-## Desktop" button but has no way to return to Steam game mode. This plugin
-## adds that missing button so users can round-trip between an exclusive
-## OpenGamepadUI session and Steam.
+## OpenGamepadUI's ChimeraOS support can switch to the desktop, but not back
+## to Steam's game mode. This button switches back.
 
 const SESSION_SELECT_PATH := "/usr/lib/os-session-select"
+const CARD_BUTTON_SCENE_PATH := "res://core/ui/components/card_button.tscn"
 const POWER_MENU_GROUP := "power_menu"
-const BUTTON_NAME := "SwitchToSteamButton"
+const BUTTON_NODE_NAME := "SwitchToSteamButton"
 const BUTTON_LABEL := "Switch to Steam"
+## The power menu is built after plugins load, so it's looked for on each
+## frame for about 10 seconds.
 const MAX_POLL_FRAMES := 600
-
-# ChimeraOS records the session that was active before OpenGamepadUI took over
-# in this file when the OpenGamepadUI session is entered. We return to that
-# session instead of hardcoding a name so the autologin config is not mangled.
-const RETURN_SESSION_FILE := "/.config/chimeraos-session-return"
+## ChimeraOS records the session that was active before OpenGamepadUI here.
+## Returning to it keeps the autologin configuration as the user set it.
+const RETURN_SESSION_FILE := ".config/chimeraos-session-return"
 const DEFAULT_RETURN_SESSION := "gamescope-session-steam-plus"
-
-# Sessions os-session-select can be told to return to (matching the values it
-# writes to the return-session file). Returning to the OpenGamepadUI session is
-# deliberately excluded: this plugin only runs inside OpenGamepadUI, so a return
-# file pointing at it is a stale self-reference (the last os-session-select run
-# recorded whatever session autologin was set to, which is OpenGamepadUI itself
-# once an exclusive OGPU session is active) and would just bounce back here.
-const RETURN_SESSIONS := [
-	"gamescope-session-steam-plus",
-	"gamescope-session-steam",
-]
+## Only Steam sessions count. The file can point at OpenGamepadUI's own
+## session, which would just come straight back here.
+const STEAM_SESSIONS: Array[String] = ["gamescope-session-steam-plus", "gamescope-session-steam"]
 
 
 func _ready() -> void:
 	logger = Log.get_logger("SessionSwitch", Log.LEVEL.INFO)
-	if not _has_session_switcher():
-		logger.info("No session switcher script detected: " + SESSION_SELECT_PATH)
+	if not FileAccess.file_exists(SESSION_SELECT_PATH):
+		logger.info("No session switcher at " + SESSION_SELECT_PATH + ". Not adding the button.")
 		return
-	_poll_for_power_menu()
+	_add_button_once_power_menu_exists()
 
 
-func _poll_for_power_menu() -> void:
-	for i in MAX_POLL_FRAMES:
-		if _try_add_button():
+func _add_button_once_power_menu_exists() -> void:
+	for frame in MAX_POLL_FRAMES:
+		var power_menu := get_tree().get_first_node_in_group(POWER_MENU_GROUP)
+		if power_menu != null and power_menu.get("exit_button") != null:
+			_add_switch_button(power_menu)
 			return
 		await get_tree().process_frame
-	logger.info("Power menu never became available. Skipping 'Switch to Steam' button.")
+	logger.warn("The power menu never appeared. The '" + BUTTON_LABEL + "' button wasn't added.")
 
 
-func _try_add_button() -> bool:
-	var power_menu := get_tree().get_first_node_in_group(POWER_MENU_GROUP)
-	if not power_menu:
-		return false
-
-	var exit_button: Variant = power_menu.get("exit_button")
-	if not exit_button:
-		return false
-
-	var container: Variant = exit_button.get_parent()
-	if not container:
-		return false
-	if container.has_node(BUTTON_NAME):
-		return true
-
-	var button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
-	if not button_scene:
-		logger.error("Unable to load card_button scene.")
-		return true
-	var button := button_scene.instantiate()
-	button.name = BUTTON_NAME
-	button.set("click_focuses", false)
-	button.set("text", BUTTON_LABEL)
-	button.pressed.connect(_switch_session)
-
-	container.add_child(button)
-	container.move_child(button, exit_button.get_index())
-
+## The button goes right above the power menu's exit button.
+func _add_switch_button(power_menu: Node) -> void:
+	var exit_button: Control = power_menu.get("exit_button")
+	var button_container := exit_button.get_parent()
+	if button_container.has_node(BUTTON_NODE_NAME):
+		return
+	var switch_button: CardButton = (load(CARD_BUTTON_SCENE_PATH) as PackedScene).instantiate()
+	switch_button.name = BUTTON_NODE_NAME
+	switch_button.text = BUTTON_LABEL
+	switch_button.pressed.connect(_on_switch_button_pressed)
+	button_container.add_child(switch_button)
+	button_container.move_child(switch_button, exit_button.get_index())
+	# The power menu's focus group only knows the buttons it had at startup.
 	var focus_group: Variant = power_menu.get("focus_group")
-	if focus_group and focus_group.has_method("recalculate_focus"):
+	if focus_group != null and focus_group.has_method("recalculate_focus"):
 		focus_group.recalculate_focus()
-
-	logger.info("Added 'Switch to Steam' button to the power menu.")
-	return true
+	logger.info("Added the '" + BUTTON_LABEL + "' button to the power menu.")
 
 
-## Returns true if the session switcher script is present.
-func _has_session_switcher() -> bool:
-	return FileAccess.file_exists(SESSION_SELECT_PATH)
-
-
-## Switches back to the session that was active before OpenGamepadUI took
-## over, using the OS session switcher.
-func _switch_session() -> void:
+func _on_switch_button_pressed() -> void:
 	_restart_inputplumber()
-	var target := _get_return_session()
-	var out: Array = []
-	var code := OS.execute(SESSION_SELECT_PATH, [target], out)
-	if code != OK:
-		logger.error("Unable to switch sessions: " + _result_text(out))
+	var return_session := _return_session()
+	logger.info("Switching to " + return_session)
+	var output := []
+	if OS.execute(SESSION_SELECT_PATH, [return_session], output) != OK:
+		logger.error("Unable to switch sessions: " + _first_line(output))
 
 
-## Restarts InputPlumber before switching back so the exclusive OpenGamepadUI
-## session does not leave the gamepad intercepted (blocked) for Steam.
-## ChimeraOS ships passwordless sudo for exactly this command in its default
-## sudoers, so the switch itself remains non-interactive.
+## OpenGamepadUI's exclusive session leaves the gamepad grabbed by
+## InputPlumber, which blocks it for Steam. ChimeraOS allows this exact command
+## through sudo without a password, so the switch needs no prompt.
 func _restart_inputplumber() -> void:
-	var out: Array = []
-	var code := OS.execute("sudo", ["-n", "systemctl", "restart", "inputplumber"], out)
-	if code != OK:
-		logger.warn("Unable to restart InputPlumber: " + _result_text(out))
+	var output := []
+	if OS.execute("sudo", ["-n", "systemctl", "restart", "inputplumber"], output) != OK:
+		logger.warn("Unable to restart InputPlumber: " + _first_line(output))
 
 
-## Returns the session recorded by os-session-select before OpenGamepadUI was
-## entered, falling back to the ChimeraOS default Steam session.
-func _get_return_session() -> String:
-	var home := OS.get_environment("HOME")
-	if home.is_empty():
-		return DEFAULT_RETURN_SESSION
-	var file := FileAccess.open(home + RETURN_SESSION_FILE, FileAccess.READ)
-	if file:
-		var session := file.get_as_text().strip_edges()
-		if session in RETURN_SESSIONS:
-			return session
+func _return_session() -> String:
+	var recorded_session := FileAccess.get_file_as_string("/".join([OS.get_environment("HOME"), RETURN_SESSION_FILE])).strip_edges()
+	if recorded_session in STEAM_SESSIONS:
+		return recorded_session
 	return DEFAULT_RETURN_SESSION
 
 
-func _result_text(out: Array) -> String:
-	return out[0] if not out.is_empty() else ""
+func _first_line(output: Array) -> String:
+	return output[0] if not output.is_empty() else ""
