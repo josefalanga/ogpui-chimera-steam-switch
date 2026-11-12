@@ -8,11 +8,7 @@ extends Plugin
 const SESSION_SELECT_PATH := "/usr/lib/os-session-select"
 const CARD_BUTTON_SCENE_PATH := "res://core/ui/components/card_button.tscn"
 const POWER_MENU_GROUP := "power_menu"
-const BUTTON_NODE_NAME := "SwitchToSteamButton"
 const BUTTON_LABEL := "Switch to Steam"
-## The power menu is built after plugins load, so it's looked for on each
-## frame for about 10 seconds.
-const MAX_POLL_FRAMES := 600
 ## ChimeraOS records the session that was active before OpenGamepadUI here.
 ## Returning to it keeps the autologin configuration as the user set it.
 const RETURN_SESSION_FILE := ".config/chimeraos-session-return"
@@ -20,6 +16,11 @@ const DEFAULT_RETURN_SESSION := "gamescope-session-steam-plus"
 ## Only Steam sessions count. The file can point at OpenGamepadUI's own
 ## session, which would just come straight back here.
 const STEAM_SESSIONS: Array[String] = ["gamescope-session-steam-plus", "gamescope-session-steam"]
+## ChimeraOS's sudoers allows exactly this command without a password.
+const RESTART_INPUTPLUMBER_COMMAND := "sudo"
+const RESTART_INPUTPLUMBER_ARGS: Array[String] = ["-n", "systemctl", "restart", "inputplumber"]
+
+var _switch_button: CardButton
 
 
 func _ready() -> void:
@@ -27,35 +28,39 @@ func _ready() -> void:
 	if not FileAccess.file_exists(SESSION_SELECT_PATH):
 		logger.info("No session switcher at " + SESSION_SELECT_PATH + ". Not adding the button.")
 		return
-	_add_button_once_power_menu_exists()
+	# Overlay mode has no power menu.
+	var power_menu := get_tree().get_first_node_in_group(POWER_MENU_GROUP)
+	if power_menu == null:
+		logger.info("No power menu. Not adding the button.")
+		return
+	# Plugins load before the power menu is ready.
+	if not power_menu.is_node_ready():
+		await power_menu.ready
+	_add_switch_button(power_menu)
 
 
-func _add_button_once_power_menu_exists() -> void:
-	for frame in MAX_POLL_FRAMES:
-		var power_menu := get_tree().get_first_node_in_group(POWER_MENU_GROUP)
-		if power_menu != null and power_menu.get("exit_button") != null:
-			_add_switch_button(power_menu)
-			return
-		await get_tree().process_frame
-	logger.warn("The power menu never appeared. The '" + BUTTON_LABEL + "' button wasn't added.")
+## The button lives in OpenGamepadUI's power menu, so it has to be removed
+## when the plugin is disabled or updated.
+func unload() -> void:
+	if is_instance_valid(_switch_button):
+		_switch_button.queue_free()
 
 
 ## The button goes right above the power menu's exit button.
 func _add_switch_button(power_menu: Node) -> void:
-	var exit_button: Control = power_menu.get("exit_button")
-	var button_container := exit_button.get_parent()
-	if button_container.has_node(BUTTON_NODE_NAME):
+	var button_scene := load(CARD_BUTTON_SCENE_PATH) as PackedScene
+	if button_scene == null:
+		logger.error("Unable to load " + CARD_BUTTON_SCENE_PATH + ". The button wasn't added.")
 		return
-	var switch_button: CardButton = (load(CARD_BUTTON_SCENE_PATH) as PackedScene).instantiate()
-	switch_button.name = BUTTON_NODE_NAME
-	switch_button.text = BUTTON_LABEL
-	switch_button.pressed.connect(_on_switch_button_pressed)
-	button_container.add_child(switch_button)
-	button_container.move_child(switch_button, exit_button.get_index())
+	var exit_button: Control = power_menu.exit_button
+	_switch_button = button_scene.instantiate()
+	_switch_button.text = BUTTON_LABEL
+	_switch_button.pressed.connect(_on_switch_button_pressed)
+	exit_button.add_sibling(_switch_button)
+	exit_button.get_parent().move_child(_switch_button, exit_button.get_index())
 	# The power menu's focus group only knows the buttons it had at startup.
-	var focus_group: Variant = power_menu.get("focus_group")
-	if focus_group != null and focus_group.has_method("recalculate_focus"):
-		focus_group.recalculate_focus()
+	var focus_group: FocusGroup = power_menu.focus_group
+	focus_group.recalculate_focus()
 	logger.info("Added the '" + BUTTON_LABEL + "' button to the power menu.")
 
 
@@ -64,25 +69,30 @@ func _on_switch_button_pressed() -> void:
 	var return_session := _return_session()
 	logger.info("Switching to " + return_session)
 	var output := []
-	if OS.execute(SESSION_SELECT_PATH, [return_session], output) != OK:
-		logger.error("Unable to switch sessions: " + _first_line(output))
+	var exit_code := OS.execute(SESSION_SELECT_PATH, [return_session], output, true)
+	if exit_code != OK:
+		logger.error("Unable to switch sessions (exit code " + str(exit_code) + "): " + _output_text(output))
 
 
 ## OpenGamepadUI's exclusive session leaves the gamepad grabbed by
-## InputPlumber, which blocks it for Steam. ChimeraOS allows this exact command
-## through sudo without a password, so the switch needs no prompt.
+## InputPlumber, which blocks it for Steam.
 func _restart_inputplumber() -> void:
 	var output := []
-	if OS.execute("sudo", ["-n", "systemctl", "restart", "inputplumber"], output) != OK:
-		logger.warn("Unable to restart InputPlumber: " + _first_line(output))
+	var exit_code := OS.execute(RESTART_INPUTPLUMBER_COMMAND, RESTART_INPUTPLUMBER_ARGS, output, true)
+	if exit_code != OK:
+		logger.warn("Unable to restart InputPlumber (exit code " + str(exit_code) + "): " + _output_text(output))
 
 
 func _return_session() -> String:
-	var recorded_session := FileAccess.get_file_as_string("/".join([OS.get_environment("HOME"), RETURN_SESSION_FILE])).strip_edges()
+	var home := OS.get_environment("HOME")
+	if home == "":
+		return DEFAULT_RETURN_SESSION
+	var recorded_session := FileAccess.get_file_as_string("/".join([home, RETURN_SESSION_FILE])).strip_edges()
 	if recorded_session in STEAM_SESSIONS:
 		return recorded_session
 	return DEFAULT_RETURN_SESSION
 
 
-func _first_line(output: Array) -> String:
-	return output[0] if not output.is_empty() else ""
+## OS.execute returns all of the output, stdout and stderr, as one string.
+func _output_text(output: Array) -> String:
+	return (output[0] as String).strip_edges() if not output.is_empty() else ""
