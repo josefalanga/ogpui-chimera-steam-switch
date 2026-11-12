@@ -1,8 +1,10 @@
 PLUGIN_ID ?= $(shell grep 'plugin\.id' plugin.json | grep -o ':.*' | grep -o '"[^"]\+"' | sed 's/"//g')
 PLUGIN_NAME ?= $(shell grep 'plugin\.name' plugin.json | grep -o ':.*' | grep -o '"[^"]\+"' | sed 's/"//g')
 
-GODOT ?= $(shell command -v godot 2>/dev/null || echo godot)
+GODOT ?= /usr/bin/godot
 OPENGAMEPAD_UI_REPO ?= https://github.com/ShadowBlip/OpenGamepadUI.git
+# The OpenGamepadUI release the plugin is compiled against. Plugins must match
+# the Godot version of the OpenGamepadUI they run in.
 OPENGAMEPAD_UI_TAG ?= v0.40.4
 OPENGAMEPAD_UI_BASE ?= ../OpenGamepadUI
 EXPORT_PRESETS ?= $(OPENGAMEPAD_UI_BASE)/export_presets.cfg
@@ -34,8 +36,8 @@ dist: build ## Build and package plugin
 
 .PHONY: build
 build: $(PLUGINS_DIR)/$(PLUGIN_ID) export_preset ## Build the plugin
-	@echo "Importing project assets (expect non-fatal GDExtension errors without a built core addon)"
-	cd $(OPENGAMEPAD_UI_BASE) && $(GODOT) --headless --import > /dev/null 2>&1 || true
+	@echo "Exporting plugin package"
+	cd $(OPENGAMEPAD_UI_BASE) && $(MAKE) addons
 	mkdir -p dist
 	touch dist/.gdignore
 	$(GODOT) --headless \
@@ -61,7 +63,7 @@ $(PLUGINS_DIR)/$(PLUGIN_ID): $(OPENGAMEPAD_UI_BASE)
 export_preset: $(OPENGAMEPAD_UI_BASE) ## Configure plugin export preset
 	$(eval LAST_PRESET=$(shell grep -oEi '^\[preset\.([0-9]+)]' $(EXPORT_PRESETS) | tail -n 1))
 	$(eval LAST_PRESET_NUM=$(shell echo "$(LAST_PRESET)" | grep -oE '([0-9]+)'))
-	$(eval PRESET_NUM=$(shell expr $(LAST_PRESET_NUM) + 1))
+	$(eval PRESET_NUM=$(shell echo "$$(($(LAST_PRESET_NUM)+1))"))
 	@if grep 'name="$(PLUGIN_NAME)"' $(EXPORT_PRESETS) > /dev/null; then \
 		echo "Export preset already configured"; \
 	else \
